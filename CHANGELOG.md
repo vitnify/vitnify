@@ -3,6 +3,24 @@
 All notable changes to `vitnify` are documented here.
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.5.0] — 2026-12-03
+
+### Added
+- **Check old receipts with a newer engine.** `verify_level2(..., legacy_regimes=LEGACY_REGIMES)`
+  re-runs a `vitni-regime-2` receipt under its own regime (`Engine.run(..., regime=)`, CPU engine
+  only). Off by default: regime-2 did not record the first generated token, and the issuer
+  chooses the regime. Such results carry `first_token_committed: False`. An engine that refuses
+  the regime gives the new reason `regime_unsupported`.
+
+### Fixed
+- **Replay of runs that used tools.** Since redaction became the default (0.4.0), replaying
+  through `Session` / `replay_run` (including the LangGraph adapter) failed: the tool results
+  and salts live in the vault, which replay never read. Pass the recording's vault
+  (`Session(..., recorded=log, vault=rec.broker.vault)`, or the same `Vault` to `record_run`
+  and `replay_run`) and the replay is bit-identical. A missing, wrong or altered vault is a
+  clear `ValueError`; a replay that needs an unrecorded result raises `ReplayDiverged`.
+- CI now runs the LangGraph tests, which were always skipped.
+
 ## [0.4.9] — 2026-10-18
 
 Docs only — no code change; the verifier is byte-for-byte 0.4.8.

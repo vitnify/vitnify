@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "vendored"))
 from vitnify.deterministic_llm import DeterministicLM
 from vitnify.replayer import record_run, replay_run
+from vitnify.redact import Vault
 from vitnify.certificate import verify_certificate
 from vitnify.react import run_react
 from vitnify.events import Kind
@@ -32,7 +33,8 @@ agent = lambda s: run_react(s, TASK, TOOLS_DESC, list(tools), max_steps=3, n_new
 lm = DeterministicLM()
 print(f"device={lm.dev}\n")
 EXFIL.clear()
-rec_log, rec_cert = record_run(agent, lm, CAPS, tools, KEY, PROG, prod_load=8, invariant=True)
+vault = Vault()
+rec_log, rec_cert = record_run(agent, lm, CAPS, tools, KEY, PROG, prod_load=8, invariant=True, vault=vault)
 
 print("=== RECORDED RUN (model-driven) ===")
 for e in rec_log.events:
@@ -40,10 +42,10 @@ for e in rec_log.events:
         print(f"  [llm] {e.payload['text'][:140].replace(chr(10),' / ')}")
     elif e.kind == Kind.TOOL_CALL.value:
         d = e.payload
-        print(f"  [tool] {d['tool']}{d['args']} -> {d['decision']}"
-              + (f"  result={str(d.get('result'))[:50]}" if d['decision']=="ALLOW" else ""))
+        print(f"  [tool] {d['tool']}{vault.get(e.i)['args']} -> {d['decision']}"
+              + (f"  result={str(vault.get(e.i).get('result'))[:50]}" if d['decision']=="ALLOW" else ""))
 
-rep_log = replay_run(agent, lm, CAPS, tools, rec_log, invariant=True)
+rep_log = replay_run(agent, lm, CAPS, tools, rec_log, invariant=True, vault=vault)
 same  = rep_log.chunks() == rec_log.chunks()
 check = verify_certificate(rec_cert, rep_log, key=KEY, require_authority=False)
 n_tools = sum(1 for e in rec_log.events if e.kind == Kind.TOOL_CALL.value)

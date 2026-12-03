@@ -77,9 +77,10 @@ def test_langgraph_graph_records_replays_and_certifies():
         graph.invoke({"prompt": initial_prompt("Handle ticket 7.", tools_desc), "steps": 0})
         return session.log
 
-    rec_log = run(Session(lm, caps, tools, invariant=True))
+    rec = Session(lm, caps, tools, invariant=True)
+    rec_log = run(rec)
     rec_cert, _ = issue_certificate("langgraph-agent-v1", caps, rec_log, priv=priv)
-    rep_log = run(Session(lm, caps, tools, invariant=True, recorded=rec_log))
+    rep_log = run(Session(lm, caps, tools, invariant=True, recorded=rec_log, vault=rec.broker.vault))
 
     assert rep_log.chunks() == rec_log.chunks()          # replay bit-identical
     assert verify_certificate(rec_cert, rep_log, require_authority=False)["ok"]   # certificate verifies

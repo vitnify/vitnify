@@ -38,6 +38,12 @@ jobs:
       - name: Run tests
         run: python -m pytest
 
+      - name: LangGraph adapter tests (optional extra)
+        run: |
+          pip install -e ".[dev,langgraph]"
+          python -m pytest tests/test_adapters.py
+          python examples/demo_langgraph.py
+
       # The public evidence artifacts run in CI too, so a change (e.g. a default flip)
       # can never leave them asserting the verifier is broken or reporting a false green.
       # The adversarial suite exits non-zero if any attack is accepted or a control fails.

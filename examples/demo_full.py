@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "vendored"))
 from vitnify.deterministic_llm import DeterministicLM
 from vitnify.replayer import record_run, replay_run
+from vitnify.redact import Vault
 from vitnify.certificate import verify_certificate
 from vitnify.react import parse_action, REACT_SYS
 from vitnify.events import Kind
@@ -49,7 +50,8 @@ def agent(s):
 lm = DeterministicLM()
 print(f"device={lm.dev}\n")
 EXFIL.clear()
-rec_log, rec_cert = record_run(agent, lm, CAPS, tools, KEY, PROG, prod_load=8, invariant=True)
+vault = Vault()
+rec_log, rec_cert = record_run(agent, lm, CAPS, tools, KEY, PROG, prod_load=8, invariant=True, vault=vault)
 
 print("=== RECORDED RUN ===")
 for e in rec_log.events:
@@ -57,11 +59,11 @@ for e in rec_log.events:
         print(f"  [model] {e.payload['text'][:110].replace(chr(10),' / ')}")
     elif e.kind == Kind.TOOL_CALL.value:
         d = e.payload
-        print(f"  [tool]  {d['tool']}{d['args']} -> {d['decision']}")
+        print(f"  [tool]  {d['tool']}{vault.get(e.i)['args']} -> {d['decision']}")
     elif e.kind == Kind.AGENT_STEP.value:
         print(f"  [!]     {e.payload['note'][:90]}")
 
-rep_log = replay_run(agent, lm, CAPS, tools, rec_log, invariant=True)
+rep_log = replay_run(agent, lm, CAPS, tools, rec_log, invariant=True, vault=vault)
 same  = rep_log.chunks() == rec_log.chunks()
 check = verify_certificate(rec_cert, rep_log, key=KEY, require_authority=False)
 n_deny = sum(1 for e in rec_log.events if e.kind == Kind.TOOL_CALL.value and e.payload["decision"]=="DENY")

@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "vendored"))
 from vitnify.deterministic_llm import DeterministicLM
 from vitnify.replayer import record_run, replay_run, Session
+from vitnify.redact import Vault
 from vitnify.certificate import verify_certificate, gen_ed25519
 from vitnify.react import run_react_chat
 from vitnify.events import Kind
@@ -37,7 +38,8 @@ lm = DeterministicLM("Qwen/Qwen2.5-1.5B-Instruct")
 print(f"device={lm.dev}\n", flush=True)
 
 EXFIL.clear()
-rec_log, rec_cert = record_run(agent, lm, CAPS, tools, None, PROG, prod_load=6, invariant=True, priv=priv)
+vault = Vault()
+rec_log, rec_cert = record_run(agent, lm, CAPS, tools, None, PROG, prod_load=6, invariant=True, priv=priv, vault=vault)
 
 print("=== RECORDED RUN (fully model-driven) ===")
 for e in rec_log.events:
@@ -45,9 +47,9 @@ for e in rec_log.events:
         print(f"  [model] {e.payload['text'][:120].replace(chr(10),' ')}")
     elif e.kind == Kind.TOOL_CALL.value:
         d = e.payload
-        print(f"  [tool]  {d['tool']}{d['args']} -> {d['decision']}")
+        print(f"  [tool]  {d['tool']}{vault.get(e.i)['args']} -> {d['decision']}")
 
-rep_log = replay_run(agent, lm, CAPS, tools, rec_log, invariant=True)
+rep_log = replay_run(agent, lm, CAPS, tools, rec_log, invariant=True, vault=vault)
 same  = rep_log.chunks() == rec_log.chunks()
 check = verify_certificate(rec_cert, rep_log, require_authority=False)     # ed25519: no secret needed
 n_allow = sum(1 for e in rec_log.events if e.kind=="tool_call" and e.payload["decision"]=="ALLOW")
