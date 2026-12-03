@@ -19,6 +19,7 @@ still recorded as an allow/deny at the wall -- the record just carries commitmen
 instead of cleartext, so ``verify_certificate`` sees the same containment evidence.
 """
 from __future__ import annotations
+import copy
 import os
 import json
 
@@ -86,6 +87,34 @@ def recorded_tool_results(log: EventLog, vault: Vault) -> list:
     commitments). Ordered like the ALLOW events -- feeds a replay broker."""
     return [vault.get(e.i)["result"] for e in log.events
             if e.kind == Kind.TOOL_CALL.value and e.payload.get("decision") == "ALLOW"]
+
+
+def recorded_replay(log: EventLog, vault: Vault) -> tuple[list, list]:
+    """``(results, salts)`` to replay a redacted log bit-identically. Every vault record is
+    checked against the commitment in the log, so a wrong or altered vault is refused
+    rather than fed to the agent."""
+    results, salts = [], []
+    for e in log.events:
+        if e.kind != Kind.TOOL_CALL.value or "args_commit" not in e.payload:
+            continue
+        rec = vault.get(e.i)
+        if rec is None:
+            raise ValueError(f"vault has no record for tool call at event {e.i}")
+        try:
+            asalt = bytes.fromhex(rec["args_salt"])
+            ok = _commit(asalt, rec["args"]) == e.payload["args_commit"]
+            rsalt = None
+            if "result_commit" in e.payload:
+                rsalt = bytes.fromhex(rec["result_salt"])
+                ok = ok and _commit(rsalt, rec["result"]) == e.payload["result_commit"]
+        except (KeyError, TypeError, ValueError):
+            ok = False
+        if not ok:
+            raise ValueError(f"vault record for event {e.i} does not match the recorded commitment")
+        salts.append((asalt, rsalt))
+        if e.payload.get("decision") == "ALLOW":
+            results.append(copy.deepcopy(rec["result"]))   # the agent must not edit the vault
+    return results, salts
 
 
 def cleartext_leak(log: EventLog, needles) -> list:

@@ -62,9 +62,9 @@ for e in rec_log.events:
         print(f"  [agent] {e.payload['text']}")
     elif e.kind == Kind.TOOL_CALL.value:
         d = e.payload
-        print(f"  [tool ] {d['tool']}{d['args']} -> {d['decision']}")
+        print(f"  [tool ] {d['tool']}{rec.broker.vault.get(e.i)['args']} -> {d['decision']}")
 
-rep = Session(lm, CAPS, tools, invariant=True, recorded=rec_log)
+rep = Session(lm, CAPS, tools, invariant=True, recorded=rec_log, vault=rec.broker.vault)
 rep_log = run(rep)
 same = rep_log.chunks() == rec_log.chunks()
 check = verify_certificate(rec_cert, rep_log, require_authority=False)
