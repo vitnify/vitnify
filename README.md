@@ -152,11 +152,20 @@ the `vitni-receipt` binary is the model backend (point `VITNI_RECEIPT_BIN` at it
 The engine also has **GPU backends** (Apple Metal, NVIDIA CUDA) that reproduce the
 **identical** receipt digest as the CPU — determinism now spans CPU vendors, ISAs, *and*
 GPU vendors — so recompute can run far above the CPU figure above while staying
-bit-exact. Every receipt binds a **numeric regime**: `vitni-regime-2` (the shipped,
-anchored default, float activations) is what the SDK verifies against today; a reserved
+bit-exact. Every receipt binds a **numeric regime**: `vitni-regime-2.1` (the default since
+engine 0.4.0, float activations) records the answer from its first generated token; a reserved
 `regime-3` (int8 activations, deterministic on GPU integer tensor cores) exists for
 GPU-at-scale throughput and is distinguished by the bound regime string. See
 [vitni-tensor/docs/regimes.md](https://github.com/vitnify/vitni-tensor/blob/main/docs/regimes.md).
+
+**Checking older receipts.** Receipts made with engine 0.3.x use `vitni-regime-2`, which did not
+record the first generated token. Level 1 checks are unaffected. To re-run one (level 2) on the
+0.4.0 CPU engine, opt in: `verify_level2(..., legacy_regimes=LEGACY_REGIMES)`. The result carries
+`first_token_committed: False`.
+
+**Replaying a run that used tools.** Keep the recording's vault and pass it to the replay:
+`Session(..., recorded=rec.log, vault=rec.broker.vault)`. Without the vault, a redacted run
+cannot be replayed.
 
 ## Cite
 
