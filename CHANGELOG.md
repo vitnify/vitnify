@@ -3,6 +3,15 @@
 All notable changes to `vitnify` are documented here.
 This project follows [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+- **Check old receipts with a newer engine.** `verify_level2(..., legacy_regimes=LEGACY_REGIMES)`
+  re-runs a `vitni-regime-2` receipt under its own regime (`Engine.run(..., regime=)`, CPU engine
+  only). Off by default: regime-2 did not record the first generated token, and the issuer
+  chooses the regime. Such results carry `first_token_committed: False`. An engine that refuses
+  the regime gives the new reason `regime_unsupported`.
+
 ## [0.4.9] — 2026-10-18
 
 Docs only — no code change; the verifier is byte-for-byte 0.4.8.
