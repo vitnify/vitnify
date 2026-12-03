@@ -3,7 +3,7 @@
 All notable changes to `vitnify` are documented here.
 This project follows [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.5.1] — 2026-12-03
 
 ### Fixed
 - **MCP replay with redaction on** is now bit-identical for runs whose calls do not overlap:
