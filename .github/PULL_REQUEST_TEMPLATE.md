@@ -6,10 +6,10 @@ Briefly describe the change and the motivation.
 
 ## Determinism & compatibility
 
-The reference digest is a published conformance anchor and must not change:
+The reference digest is a published conformance anchor and must not change (`vitni-regime-2.1`):
 
 ```
-9c0754458633e863e0fb5bb2bd00df0d8b813934687b9a4097a1a9a4179f3b0f
+e4b18429abbf09615a3d2f1f2dd72ad04f951a8d51156c8631653436e421fac6
 ```
 
 - [ ] **The reference model-computation digest is unchanged.** (If it changes, this PR

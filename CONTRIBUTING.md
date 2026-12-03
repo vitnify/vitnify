@@ -10,10 +10,10 @@ the determinism rule below before you start.
 > **A change must not alter the reference model-computation digest.**
 >
 > Reference (TinyLlama-1.1B-Chat, Q4_K_M GGUF, model_id `tinyllama-1.1b-chat-Q4_K_M`,
-> prompt `[1, 9038, 2501, 263, 931, 29892]`, `n_new = 20`):
+> prompt `[1, 9038, 2501, 263, 931, 29892]`, `n_new = 20`, regime `vitni-regime-2.1`):
 >
 > ```
-> 9c0754458633e863e0fb5bb2bd00df0d8b813934687b9a4097a1a9a4179f3b0f
+> e4b18429abbf09615a3d2f1f2dd72ad04f951a8d51156c8631653436e421fac6
 > ```
 
 This digest is a published conformance anchor (see the
