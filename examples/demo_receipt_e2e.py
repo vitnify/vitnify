@@ -36,7 +36,10 @@ log.append(Kind.TOOL_CALL, {"tool": "send_email", "decision": "deny"})  # ungran
 priv, pub = gen_ed25519()
 cert, _ = issue_certificate("program_hash_demo", ["read_docs"], log, priv=priv)
 print("receipt digest : %s  (%s)" % (cert.digest()[:16] + "…", cert.sig_alg))
-print("bound model_digest matches spec 7a2e28c9:", cert.model_digests[0].startswith("7a2e28c9"))
+# Spec anchor for each regime; the engine reports which one it ran.
+ANCHOR = {"vitni-regime-2.1": "e4b18429", "vitni-regime-2": "7a2e28c9"}.get(step.get("regime"))
+print("bound model_digest matches spec %s:" % ANCHOR,
+      bool(ANCHOR) and cert.model_digests[0].startswith(ANCHOR))
 
 # --- level 1: offline integrity + signer authority ---
 # Production verify: pin the trusted signer(s). verify_authorized fails closed unless the
