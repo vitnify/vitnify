@@ -3,6 +3,19 @@
 All notable changes to `vitnify` are documented here.
 This project follows [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Fixed
+- **MCP replay with redaction on** is now bit-identical for runs whose calls do not overlap:
+  `MCPBroker(None, caps, log, recorded=rec_log, vault=rec.vault)`. Each call gets the result
+  recorded for the same tool and arguments; anything else raises `ReplayDiverged`.
+- Overlapping MCP calls no longer overwrite each other's vault record. Such a run replays with
+  the right results, but may log them in a different order.
+- The vault keeps its own copy of arguments and results, so a caller that reuses or edits its
+  object no longer changes them. MCP arguments are copied when the call starts.
+- `recorded_mcp_results` raises `ValueError` for a redacted log without a vault (it returned an
+  empty list), and an MCP replay that runs out of results raises `ReplayDiverged`.
+
 ## [0.5.0] — 2026-12-03
 
 ### Added

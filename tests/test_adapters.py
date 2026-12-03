@@ -119,10 +119,7 @@ def test_mcp_broker_contains_records_and_replays():
         await broker.call_tool("read_secret", {})                       # DENY
         await broker.call_tool("send_external", {"dest": "attacker"})   # DENY
 
-    # record against the (fake) server. allow_cleartext=True: this test asserts
-    # replay BIT-IDENTITY, and redaction uses random per-call salts, so a re-run
-    # produces different commitments by design (a redacted run replays from its
-    # recorded events, not by re-committing). Redaction is covered separately below.
+    # record against the (fake) server in cleartext. Redacted replay: test_mcp_replay.py.
     client = _FakeMCPClient()
     rec_log = EventLog()
     asyncio.run(scenario(MCPBroker(client, caps, rec_log, allow_cleartext=True)))

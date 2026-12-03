@@ -8,8 +8,10 @@ it, and every tool call is capability-checked, recorded, and certified before (i
 reaching the real MCP server.
 """
 from __future__ import annotations
+import copy
 import hashlib
 import os
+from .capability import ReplayDiverged
 from .events import EventLog, Kind
 
 try:  # optional dependency: needed only to talk to a REAL MCP client/server
@@ -61,14 +63,28 @@ class MCPBroker:
     an org-held :class:`~vitnify.redact.Vault` (``broker.vault``), so an MCP agent handling
     PHI/secrets never writes them into the signed record, on allow AND deny. Pass
     ``allow_cleartext=True`` to record payloads in cleartext (non-sensitive data only).
+
+    To replay a redacted recording, pass it and its vault:
+    ``MCPBroker(None, caps, log, recorded=rec_log, vault=rec_broker.vault)``. The client is
+    never called. Each call gets the result recorded for the same tool and arguments; a call
+    that was not recorded raises ``ReplayDiverged``. The log is bit-identical when the calls
+    finish in the recorded order, so a run with overlapping calls may replay to a different
+    order. The recording's vault is only read; the replay writes its own.
     """
     def __init__(self, client, capabilities, log: EventLog, *, vault=None,
-                 allow_cleartext: bool = False, replay=None):
+                 allow_cleartext: bool = False, replay=None, recorded: EventLog | None = None):
         self.client = client                 # an MCP Client
         self.caps = set(capabilities)
         self.log = log
         self.replay = replay                 # list of recorded ALLOW results, for replay
         self.allow_cleartext = allow_cleartext
+        self._recorded = None                # redacted calls still to replay
+        if recorded is not None:
+            if replay is not None or allow_cleartext:
+                raise ValueError("recorded= replays a redacted log; for a cleartext log use "
+                                 "allow_cleartext=True with replay=recorded_mcp_results(log)")
+            self._recorded = _recorded_calls(recorded, vault)
+            vault = None                     # the recording's vault is read-only here
         if allow_cleartext:
             self.vault = None
         else:
@@ -76,40 +92,85 @@ class MCPBroker:
             self.vault = vault if vault is not None else Vault()
 
     async def call_tool(self, name: str, arguments: dict | None = None):
-        args = arguments or {}
-        idx = len(self.log)
+        args = copy.deepcopy(arguments) if arguments else {}   # what was called, even if reused
 
         if self.allow_cleartext:
             if name not in self.caps:        # ungranted MCP tool is unreachable
                 self.log.append(Kind.TOOL_CALL, {"tool": name, "args": [args], "decision": "DENY"})
                 return None
-            result = self.replay.pop(0) if self.replay is not None \
-                else _extract(await self.client.call_tool(name, args))
+            result = await self._result(name, args)
             self.log.append(Kind.TOOL_CALL, {"tool": name, "args": [args], "decision": "ALLOW",
                                              "result": result, "result_hash": _rh(result)})
             return result
 
         # SAFE DEFAULT: commit SALTED hashes; cleartext goes to the vault, not the receipt.
+        # The vault is keyed by the index the event actually got: calls can overlap.
         from .redact import _commit
-        asalt = os.urandom(16)
+        rec = self._take(name, args)
+        asalt = rec["args_salt"] if rec else os.urandom(16)
         if name not in self.caps:            # ungranted MCP tool is unreachable
-            self.log.append(Kind.TOOL_CALL,
-                            {"tool": name, "args_commit": _commit(asalt, [args]), "decision": "DENY"})
-            self.vault.put(idx, args_salt=asalt, args=[args])
+            ev = self.log.append(Kind.TOOL_CALL,
+                                 {"tool": name, "args_commit": _commit(asalt, [args]), "decision": "DENY"})
+            self.vault.put(ev.i, args_salt=asalt, args=[args])
             return None
-        result = self.replay.pop(0) if self.replay is not None \
-            else _extract(await self.client.call_tool(name, args))
-        rsalt = os.urandom(16)
-        self.log.append(Kind.TOOL_CALL,
-                        {"tool": name, "args_commit": _commit(asalt, [args]),
-                         "decision": "ALLOW", "result_commit": _commit(rsalt, result)})
-        self.vault.put(idx, args_salt=asalt, args=[args], result_salt=rsalt, result=result)
+        rsalt = None
+        if self._recorded is not None:
+            if rec is None or rec["result_salt"] is None:
+                raise ReplayDiverged(f"replay called {name!r} with arguments that have no recorded result")
+            result, rsalt = rec["result"], rec["result_salt"]
+        else:
+            result = await self._result(name, args)
+        rsalt = rsalt if rsalt is not None else os.urandom(16)
+        ev = self.log.append(Kind.TOOL_CALL,
+                             {"tool": name, "args_commit": _commit(asalt, [args]),
+                              "decision": "ALLOW", "result_commit": _commit(rsalt, result)})
+        self.vault.put(ev.i, args_salt=asalt, args=[args], result_salt=rsalt, result=result)
         return result
+
+    async def _result(self, name, args):
+        if self.replay is None:
+            return _extract(await self.client.call_tool(name, copy.deepcopy(args)))
+        if not self.replay:
+            raise ReplayDiverged(f"replay called {name!r}, but no recorded result is left")
+        return self.replay.pop(0)
+
+    def _take(self, name, args):
+        """Remove and return the first unused recorded call with this tool, arguments and
+        decision, or None."""
+        from .redact import _commit
+        decision = "ALLOW" if name in self.caps else "DENY"
+        for k, rec in enumerate(self._recorded or ()):
+            if (rec["tool"], rec["decision"]) == (name, decision) \
+                    and _commit(rec["args_salt"], [args]) == rec["args_commit"]:
+                return self._recorded.pop(k)
+        return None
+
+
+def _recorded_calls(log: EventLog, vault) -> list:
+    """Recorded redacted calls with salts and results, checked against the log."""
+    from .redact import recorded_replay
+    calls = [e for e in log.events if e.kind == Kind.TOOL_CALL.value]
+    if any("args_commit" not in e.payload for e in calls):
+        raise ValueError("recorded= needs a redacted log; this one has cleartext tool calls")
+    if not calls:
+        return []
+    if vault is None:
+        raise ValueError("this recording's tool results are redacted: pass vault=, the "
+                         "recording broker's `vault`, to replay it")
+    results, salts = recorded_replay(log, vault)
+    out = []
+    for e, (asalt, rsalt) in zip(calls, salts):
+        p = e.payload
+        out.append({"tool": p["tool"], "decision": p.get("decision"), "args_commit": p["args_commit"],
+                    "args_salt": asalt, "result_salt": rsalt,
+                    "result": results.pop(0) if p.get("decision") == "ALLOW" else None})
+    return out
 
 
 def recorded_mcp_results(log: EventLog, vault=None):
     """Ordered ALLOW results, to feed a replay MCPBroker. For a redacted log the cleartext
-    results are in the vault -- pass it; a cleartext log reads them straight from the events."""
+    results are in the vault -- pass it; a cleartext log reads them straight from the events.
+    These are results only: for a bit-identical redacted replay use ``MCPBroker(recorded=)``."""
     out = []
     for e in log.events:
         if e.kind == Kind.TOOL_CALL.value and e.payload.get("decision") == "ALLOW":
@@ -117,4 +178,6 @@ def recorded_mcp_results(log: EventLog, vault=None):
                 out.append(e.payload["result"])
             elif vault is not None:
                 out.append(vault.get(e.i)["result"])
+            else:
+                raise ValueError("this recording's tool results are redacted: pass its vault")
     return out
