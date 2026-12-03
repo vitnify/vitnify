@@ -21,6 +21,11 @@ def _h32(b: bytes) -> str:
 DEFAULT_BIN = os.environ.get("VITNI_RECEIPT_BIN", "vitni-receipt")
 
 
+# Regimes that did not record the first generated token. Receipts from them can be re-run,
+# but reproducing one says nothing readable about that token.
+LEGACY_REGIMES = ("vitni-regime-2",)
+
+
 def prompt_hash(tokens: list[int]) -> str:
     return _h32(json.dumps(list(tokens), separators=(",", ":")).encode())
 
@@ -34,22 +39,30 @@ class Engine:
         self.model_id = model_id
         self.binary = binary
 
-    def run(self, prompt_tokens: list[int], n_new: int = 16) -> dict:
+    def run(self, prompt_tokens: list[int], n_new: int = 16, *,
+            regime: str | None = None) -> dict:
         """Run one model step. Returns the engine's JSON verbatim:
         {"tokens": [...], "model_digest": hex (tier-1 v2), "regime": str,
          "model_digest_v1": hex (frozen v1), "weights_hash": hex}.
         Pass `model_digest` AND `regime` to `EventLog.append_llm_call` so both are bound
-        and readable in the receipt."""
+        and readable in the receipt.
+
+        `regime` asks the engine to re-run under an older regime, to check an old receipt.
+        Leave it unset when issuing."""
+        # The name can come from an untrusted receipt, so only known names reach the binary.
+        if regime is not None and regime not in LEGACY_REGIMES:
+            raise ValueError(f"not a known legacy regime: {regime!r}")
         proc = subprocess.run(
             [self.binary, "--gguf", self.gguf,
              "--prompt", ",".join(str(t) for t in prompt_tokens),
-             "--n", str(n_new), "--model-id", self.model_id],
+             "--n", str(n_new), "--model-id", self.model_id]
+            + (["--regime", regime] if regime is not None else []),
             capture_output=True, text=True, check=True,
         )
         return json.loads(proc.stdout)
 
 
-def verify_level2(log, engine, steps):
+def verify_level2(log, engine, steps, *, legacy_regimes=()):
     """Level-2 verification: re-run each bound model step through `engine` and confirm its
     `model_digest` reproduces bit-for-bit -- and when it does not, use the receipt's
     readable `weights_hash` and `regime` to say WHY, in the spec's diagnostic order
@@ -67,8 +80,16 @@ def verify_level2(log, engine, steps):
 
     Returns one dict per `llm_call` step -- {"ok": bool, "reason": str, ...} -- where
     `reason` is "reproduced" | "prompt_mismatch" | "wrong_weights" | "regime_mismatch"
-    | "digest_mismatch" | "tokens_mismatch".
+    | "regime_unsupported" | "digest_mismatch" | "tokens_mismatch".
+
+    `legacy_regimes` opts in to older regimes, e.g. `legacy_regimes=LEGACY_REGIMES`. It is
+    off by default because the issuer picks the regime, and an old one hides the first
+    generated token. When a step is checked this way the engine is called with `regime=`,
+    and the result carries `"first_token_committed": False`.
     """
+    unknown = set(legacy_regimes) - set(LEGACY_REGIMES)
+    if isinstance(legacy_regimes, str) or unknown:
+        raise ValueError(f"legacy_regimes must be a subset of {LEGACY_REGIMES}")
     from .events import Kind
     llm = [e for e in log.events
            if e.kind == Kind.LLM_CALL.value and "model_digest" in e.payload]
@@ -81,19 +102,30 @@ def verify_level2(log, engine, steps):
         if prompt_hash(prompt_tokens) != p.get("prompt_hash"):
             out.append({"ok": False, "reason": "prompt_mismatch"})
             continue
-        run = engine.run(prompt_tokens, n_new=n_new)
+        legacy = {}
+        if p.get("regime") in tuple(legacy_regimes):
+            legacy = {"regime": p["regime"], "first_token_committed": False}
+            try:
+                run = engine.run(prompt_tokens, n_new=n_new, regime=p["regime"])
+            except subprocess.CalledProcessError as e:
+                # e.g. the Metal binary, which refuses old regimes
+                out.append({"ok": False, "reason": "regime_unsupported",
+                            "detail": (e.stderr or "").strip()[-500:], **legacy})
+                continue
+        else:
+            run = engine.run(prompt_tokens, n_new=n_new)
         # Attribute the cause before calling it a digest mismatch: a wrong-weights or
         # wrong-regime recompute makes the digest differ too, so the readable fields are
         # checked first.
         if p.get("weights_hash") is not None and run.get("weights_hash") != p["weights_hash"]:
             out.append({"ok": False, "reason": "wrong_weights",
-                        "receipt": p["weights_hash"], "engine": run.get("weights_hash")})
+                        "receipt": p["weights_hash"], "engine": run.get("weights_hash"), **legacy})
         elif p.get("regime") is not None and run.get("regime") != p["regime"]:
             out.append({"ok": False, "reason": "regime_mismatch",
-                        "receipt": p["regime"], "engine": run.get("regime")})
+                        "receipt": p["regime"], "engine": run.get("regime"), **legacy})
         elif run.get("model_digest") != p["model_digest"]:
             out.append({"ok": False, "reason": "digest_mismatch",
-                        "receipt": p["model_digest"], "engine": run.get("model_digest")})
+                        "receipt": p["model_digest"], "engine": run.get("model_digest"), **legacy})
         elif (p.get("tokens") is not None and run.get("tokens") is not None
               and list(run["tokens"]) != list(p["tokens"])):
             # The digest reproduced, but the receipt's READABLE output tokens disagree with what
@@ -102,7 +134,7 @@ def verify_level2(log, engine, steps):
             # tampered `tokens`/`text` field passes as "reproduced" (Codex audit probe: recorded
             # [9] vs recomputed [7] returned reproduced).
             out.append({"ok": False, "reason": "tokens_mismatch",
-                        "receipt": p.get("tokens"), "engine": run.get("tokens")})
+                        "receipt": p.get("tokens"), "engine": run.get("tokens"), **legacy})
         else:
-            out.append({"ok": True, "reason": "reproduced"})
+            out.append({"ok": True, "reason": "reproduced", **legacy})
     return out
