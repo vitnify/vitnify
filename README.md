@@ -165,7 +165,7 @@ record the first generated token. Level 1 checks are unaffected. To re-run one (
 
 **Replaying a run that used tools.** Keep the recording's vault and pass it to the replay:
 `Session(..., recorded=rec.log, vault=rec.broker.vault)`. Without the vault, a redacted run
-cannot be replayed.
+cannot be replayed. For MCP, use `MCPBroker(None, caps, log, recorded=rec_log, vault=rec.vault)`.
 
 ## Cite
 

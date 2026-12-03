@@ -53,10 +53,10 @@ class Vault:
 
     def put(self, idx: int, *, args_salt: bytes, args, result_salt: bytes | None = None,
             result=_ABSENT) -> None:
-        rec = {"args_salt": args_salt.hex(), "args": args}
+        rec = {"args_salt": args_salt.hex(), "args": copy.deepcopy(args)}   # the caller may reuse its object
         if result is not _ABSENT:
             rec["result_salt"] = result_salt.hex()
-            rec["result"] = result
+            rec["result"] = copy.deepcopy(result)
         self._store[idx] = rec
 
     def get(self, idx: int) -> dict | None:
